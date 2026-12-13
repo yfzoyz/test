@@ -69,11 +69,14 @@ app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
 可改分支名），不用另加定时任务，也不需要任何 GitHub Token / 仓库名变量。
 安装脚本本身也支持分支：`BRANCH=<分支> bash <(curl .../install.sh)`。
 
-安装是交互式的：脚本逐项询问 `ARGO_AUTH` / `ARGO_DOMAIN` /
-`NZ_UUID`（留空自动生成）/ `ZIP_PASSWORD` / `BACKUP_BRANCH`，
-再问 AlwaysData 账号、站点域名和 API token（后台 Profile > Tokens）。
-给了 API token，脚本自动把变量写进站点 Environment、设好
-User program（`python3 app.py`，工作目录 `www`）、加每分钟保活
-定时任务并重启站点；不给 token 则打印变量清单手动填后台。
-变量也可预先用环境变量传入走非交互。
+安装交互参考 AlwaysData-baihu：先出菜单（1 全新安装 /
+2 备份还原安装 / 3 从备份还原 / 4 升级 / 5 卸载，未装时
+3/4/5 不可用），再逐项询问 `ARGO_AUTH` / `ARGO_DOMAIN` /
+`NZ_UUID`（留空自动生成），问是否开启每日备份（开启才问
+`ZIP_PASSWORD` 两遍确认和 `BACKUP_BRANCH`，备份钥匙没加好
+会停下来等你加完按回车重试，输入 s 跳过）。改站点那步可选
+自动修改（AlwaysData 邮箱密码走网页表单，或预先给
+`AD_API_KEY` 走 API，都会写 Environment、加保活任务、重启）
+或手动操作（打印清单自己填后台）。变量也可预先用环境变量
+传入走非交互。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。
