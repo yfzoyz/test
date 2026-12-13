@@ -15,12 +15,12 @@ RAW="https://raw.githubusercontent.com/yfzoyz/test/main"
 mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/logs"
 cd "$INSTALL_DIR"
 
-for f in app.py guardian.sh backup.sh restore.sh; do
+for f in app.py backup.sh restore.sh; do
     echo "[install] $f"
     curl -fsSL -o "$f.tmp" "$RAW/$f"
     mv "$f.tmp" "$f"
 done
-chmod +x guardian.sh backup.sh restore.sh
+chmod +x backup.sh restore.sh
 
 # 清掉旧版本残留（如果有）
 rm -rf .cache
@@ -42,9 +42,13 @@ cat <<'EOF'
 3. Cloudflare Tunnel 主机名源站填 https://[<账号IP>]:8443
    （账号 IP 在站点 Command 下方有提示），并打开
    HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。
-4. Advanced > Scheduled tasks 加每分钟任务：
-   bash /home/<账号>/www/guardian.sh
-   并在该任务的 Environment 里加 SITE_URL=https://<账号>.alwaysdata.net
+4. Advanced > Scheduled tasks 加每分钟保活任务，命令直接填：
+   curl -s https://<账号>.alwaysdata.net/ >/dev/null
+   （探针和面板是同一个进程，进程被平台闲置停掉时探针也一起死，
+   拉不起来自己，必须靠外部访问站点域名唤醒。也可以用 Cronhub
+   监控定时 ping 这个域名，二选一即可。）
+   要每日备份再加一个每天的任务：bash /home/<账号>/www/backup.sh
+   并在该任务 Environment 里加备份变量。
 5. 回到 Sites 点 Restart。首次启动会下载三个 .so（约 130MB），
    加载后自动删除，www 里只留 app.py 和数据文件。
 6. 打开站点域名，默认 admin/admin，第一件事改密码。
