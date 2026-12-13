@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")"
 WORK_DIR="$(pwd)"
 REPO_SSH="git@github.com:yfzoyz/test.git"
-BRANCH="backup"
+BRANCH="${BACKUP_BRANCH:-backup}"
 KEEP="${BACKUP_KEEP_COUNT:-5}"
 TRANSFERS_KEEP_DAYS="${TRANSFERS_KEEP_DAYS:-7}"
 

@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 WORK_DIR="$(pwd)"
 REPO_SSH="git@github.com:yfzoyz/test.git"
-BRANCH="backup"
+BRANCH="${BACKUP_BRANCH:-backup}"
 
 ts() { TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] $*"; }

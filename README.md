@@ -65,6 +65,7 @@ install.sh 生成 `backup_key` 密钥对，把公钥加到
 [本仓库 Deploy keys](https://github.com/yfzoyz/test/settings/keys)
 并勾选 Allow write access，Environment 里填 `ZIP_PASSWORD`，
 app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
-`backup` 分支（保留最新 5 份），不用另加定时任务，
-也不需要任何 GitHub Token / 仓库名变量。
+`backup` 分支（保留最新 5 份，Environment 里设 `BACKUP_BRANCH`
+可改分支名），不用另加定时任务，也不需要任何 GitHub Token / 仓库名变量。
+安装脚本本身也支持分支：`BRANCH=<分支> bash <(curl .../install.sh)`。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。

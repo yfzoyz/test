@@ -10,7 +10,8 @@
 set -eu
 
 INSTALL_DIR="${INSTALL_DIR:-$HOME/www}"
-RAW="https://raw.githubusercontent.com/yfzoyz/test/main"
+BRANCH="${BRANCH:-main}"
+RAW="https://raw.githubusercontent.com/yfzoyz/test/$BRANCH"
 
 mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/logs"
 cd "$INSTALL_DIR"
@@ -47,6 +48,7 @@ cat <<'EOF'
    - NZ_UUID      agent 的 UUID
    - ZIP_PASSWORD  每日备份的 zip 密码（必填，app.py 内置每天
      04:00 后自动备份到 yfzoyz/test 的 backup 分支，不用另加任务）
+   - BACKUP_BRANCH 备份分支名（可选，默认 backup）
 3. Cloudflare Tunnel 主机名源站填 https://[<账号IP>]:8443
    （账号 IP 在站点 Command 下方有提示），并打开
    HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。
