@@ -35,3 +35,30 @@ code = start(json.dumps({
 ```
 
 监听端口、HTTPS、密钥等仍由 `data/config.yaml` 决定，与二进制版一致。
+
+## AlwaysData 一键安装（单进程版）
+
+dashboard + cloudflared（bot .so）+ agent（v1 .so）三个 .so 由一个
+Python 进程加载运行，进程列表只看到 `python3 app.py`。安装到 `~/www`，
+配置全部走站点 Environment 变量，没有 env 文件；每次启动时下载三个
+.so，加载后立即删除，磁盘上不留 .so，重启自动重新下载。
+
+SSH 里一键安装：
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/yfzoyz/test/main/install.sh)
+```
+
+然后按脚本输出在 AlwaysData 后台设置：站点 Type 选 User program、
+Command `python3 app.py`、Working directory `www`；Environment 添加
+`ARGO_AUTH`（隧道 token）、`ARGO_DOMAIN`（隧道主机名）、`NZ_UUID`；
+Cloudflare Tunnel 源站填 `https://[<账号IP>]:8443` 并打开
+HTTP2 Origin + No TLS Verify（localhost 源站不行）；
+再加每分钟定时任务 `bash /home/<账号>/www/guardian.sh`
+（任务 Environment 里加 `SITE_URL`）。Restart 后打开站点域名，
+默认 `admin/admin`，第一件事改密码。
+
+文件：`install.sh` 一键安装；`app.py` 单进程启动器；
+`guardian.sh` 每分钟保活 + 每日备份触发；
+`backup.sh` / `restore.sh` 数据备份恢复（备份变量同样走 Environment）。
+运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。

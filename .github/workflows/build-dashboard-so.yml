@@ -168,6 +168,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: dashboard-so-${{ inputs.version }}
         run: |
+          # Mirror the cloudflared/agent .so files into the same release
+          # so app.py downloads all three from this repo only.
+          for f in bot-amd64.so bot-arm64.so v1-amd64.so v1-arm64.so; do
+            curl -fsSL -o "assets/$f" \
+              "https://github.com/oyz8/nz/releases/latest/download/$f"
+          done
           ls -lh assets/
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
