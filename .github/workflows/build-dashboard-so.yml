@@ -27,15 +27,17 @@ jobs:
         include:
           - arch: amd64
             cc: x86_64-linux-gnu-gcc
+            cmake_processor: x86_64
           - arch: arm64
             cc: aarch64-linux-gnu-gcc
+            cmake_processor: aarch64
     steps:
       - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip curl gcc-aarch64-linux-gnu
+          sudo apt-get install -y unzip curl gcc-aarch64-linux-gnu cmake
           if ! command -v yq >/dev/null; then
             sudo wget -q https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/bin/yq
             sudo chmod +x /usr/bin/yq
@@ -71,6 +73,30 @@ jobs:
           python3 dashboard-so/patch_main.py nezha-src/cmd/dashboard/main.go
           cp dashboard-so/so_export.go nezha-src/cmd/dashboard/so_export.go
 
+      # gozstd ships a non-PIC prebuilt libzstd.a; linking it into a shared
+      # object fails (relocation against stderr, recompile with -fPIC).
+      # Same workaround upstream uses for s390x: vendor the module and
+      # replace the archive with a PIC build from zstd source.
+      - name: Replace gozstd archive with PIC build
+        working-directory: nezha-src
+        run: |
+          go mod vendor
+          git clone --depth 1 --branch v1.5.7 https://github.com/facebook/zstd /tmp/zstd
+          cmake -S /tmp/zstd/build/cmake -B /tmp/zstd-build \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=${{ matrix.cmake_processor }} \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DZSTD_BUILD_SHARED=OFF \
+            -DZSTD_BUILD_STATIC=ON \
+            -DZSTD_BUILD_PROGRAMS=OFF \
+            -DZSTD_BUILD_TESTS=OFF
+          cmake --build /tmp/zstd-build -j"$(nproc)"
+          ls -lh /tmp/zstd-build/lib/libzstd.a vendor/github.com/valyala/gozstd/
+          cp /tmp/zstd-build/lib/libzstd.a \
+            "vendor/github.com/valyala/gozstd/libzstd_linux_${{ matrix.arch }}.a"
+
       - name: Build dashboard-${{ matrix.arch }}.so
         working-directory: nezha-src
         env:
@@ -79,7 +105,7 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CC: ${{ matrix.cc }}
         run: |
-          go build -buildmode=c-shared -trimpath -buildvcs=false -tags go_json \
+          go build -buildmode=c-shared -mod=vendor -trimpath -buildvcs=false -tags go_json \
             -ldflags "-s -w -X github.com/nezhahq/nezha/service/singleton.Version=${{ inputs.version }}" \
             -o "../dashboard-${{ matrix.arch }}.so" ./cmd/dashboard
           cd ..
