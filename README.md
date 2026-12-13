@@ -75,8 +75,7 @@ app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
 `NZ_UUID`（留空自动生成），问是否开启每日备份（开启才问
 `ZIP_PASSWORD` 两遍确认和 `BACKUP_BRANCH`，备份钥匙没加好
 会停下来等你加完按回车重试，输入 s 跳过）。改站点那步可选
-自动修改（AlwaysData 邮箱密码走网页表单，或预先给
-`AD_API_KEY` 走 API，都会写 Environment、加保活任务、重启）
-或手动操作（打印清单自己填后台）。变量也可预先用环境变量
+自动修改（AlwaysData 邮箱密码走网页表单，写 Environment
+并重启）或手动操作（打印清单自己填后台）。变量也可预先用环境变量
 传入走非交互。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。

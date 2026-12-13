@@ -15,12 +15,10 @@ set -euo pipefail
 #
 # 免交互用法（变量预先给齐就不提问）：
 #   ARGO_AUTH=xxx ARGO_DOMAIN=nz.example.com ZIP_PASSWORD=xxx \
-#   AD_API_KEY=xxx bash install.sh
-#   # 或无 API Key 时用后台账号密码走网页表单：
-#   AD_ADMIN_EMAIL=you@example.com AD_ADMIN_PASSWORD=xxx ... bash install.sh
-#   # 都不给则打印手动改站点步骤。
-#   # 注：AlwaysData 没有 SSH 改站点的命令，站点只能走 API 或后台
-#   #     网页，所以自动改站点必然需要 API Key 或后台账号密码之一。
+#   AD_ADMIN_EMAIL=you@example.com AD_ADMIN_PASSWORD=xxx bash install.sh
+#   # 不给后台账号密码则打印手动改站点步骤。
+#   # 注：AlwaysData 没有 SSH 改站点的命令，自动改站点只能用后台
+#   #     邮箱密码走网页表单。
 #
 # 可选变量：
 #   INSTALL_MODE   fresh|restore|restore_only|upgrade|uninstall
@@ -40,8 +38,6 @@ BRANCH="${BRANCH:-main}"
 RAW="https://raw.githubusercontent.com/yfzoyz/test/$BRANCH"
 AD_ACCOUNT="${AD_ACCOUNT:-$ACCOUNT_USER}"
 AD_SITE="${AD_SITE:-$AD_ACCOUNT.alwaysdata.net}"
-AD_API_KEY="${AD_API_KEY:-${AD_API_TOKEN:-}}"
-AD_API_BASE="${AD_API_BASE:-https://api.alwaysdata.com/v1}"
 BACKUP_BRANCH_SET="${BACKUP_BRANCH:+1}"
 BACKUP_BRANCH="${BACKUP_BRANCH:-backup}"
 BACKUP_REPO_SSH="git@github.com:yfzoyz/test.git"
@@ -345,76 +341,7 @@ ZIP_PASSWORD=$ZIP_PASSWORD
 BACKUP_BRANCH=$BACKUP_BRANCH"
     fi
 fi
-export SITE_ENV AD_ACCOUNT AD_SITE AD_API_KEY AD_API_BASE
-
-ad_api_py() {
-    # 用 API Key 写站点设置+Environment、加保活任务、重启；成功返回 0
-    python3 - <<'PYEOF'
-import base64, json, os, sys, urllib.request, urllib.error
-base = os.environ["AD_API_BASE"].rstrip("/")
-auth = base64.b64encode(
-    f"{os.environ['AD_API_KEY']} account={os.environ['AD_ACCOUNT']}:".encode()).decode()
-def call(method, path, body=None):
-    req = urllib.request.Request(base + path, method=method,
-        data=json.dumps(body).encode() if body is not None else None)
-    req.add_header("Authorization", "Basic " + auth)
-    if body is not None:
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            t = r.read().decode(errors="replace")
-            return r.status, json.loads(t) if t.strip() else {}
-    except urllib.error.HTTPError as e:
-        t = e.read().decode(errors="replace")
-        try: return e.code, json.loads(t)
-        except Exception: return e.code, {"raw": t[:300]}
-site_domain = os.environ["AD_SITE"]
-s, sites = call("GET", "/site/")
-if s != 200:
-    print(f"[ERROR] API 列站点失败 HTTP {s}: {sites}"); sys.exit(1)
-if isinstance(sites, dict):
-    sites = sites.get("results") or sites.get("data") or []
-site = next((x for x in sites if site_domain in (x.get("addresses") or [])), None)
-if site is None and len(sites) == 1:
-    site = sites[0]
-if site is None:
-    print(f"[ERROR] API 里没找到站点 {site_domain}"); sys.exit(1)
-sid = site["id"]
-print(f"[INFO] 站点 {site_domain} id={sid}")
-payload = {"type": "user_program", "command": "python3 app.py",
-           "working_directory": "www"}
-if os.environ.get("SITE_ENV"):
-    payload["environment"] = os.environ["SITE_ENV"]
-s, d = call("PATCH", f"/site/{sid}/", payload)
-print(f"[INFO] 写站点设置+Environment: HTTP {s}")
-if s not in (200, 204):
-    print(d); sys.exit(1)
-s, jobs = call("GET", "/job/")
-if isinstance(jobs, dict):
-    jobs = jobs.get("results") or jobs.get("data") or []
-keep_url = f"https://{site_domain}/"
-if any(keep_url in str(j.get("argument") or "") for j in jobs):
-    print("[INFO] 保活定时任务已存在，跳过")
-else:
-    s, d = call("POST", "/job/", {"type": "TYPE_URLS", "date_type": "FREQUENCY",
-        "frequency": 1, "frequency_period": "minute",
-        "argument": keep_url, "annotation": "keepalive"})
-    print(f"[INFO] 加保活定时任务: HTTP {s}")
-s, d = call("POST", f"/site/{sid}/restart/")
-print(f"[INFO] 重启站点: HTTP {s}")
-sys.exit(0 if s in (200, 201, 204) else 1)
-PYEOF
-}
-
-if [ -n "$AD_API_KEY" ]; then
-    log_info "通过 AlwaysData API 配置站点..."
-    if ad_api_py; then
-        log_ok "站点已配置并重启"
-        SITE_DONE=1
-    else
-        log_warn "API 配置没成功，见下方手动步骤"
-    fi
-fi
+export SITE_ENV AD_ACCOUNT AD_SITE
 
 if [ "$SITE_DONE" != "1" ] && [ -z "${AD_ADMIN_EMAIL:-}" ] && [ -t 0 ]; then
     echo ""
@@ -493,6 +420,9 @@ echo ""
 echo "  还剩一件脚本替不了的：Cloudflare Tunnel 主机名 ${ARGO_DOMAIN:-<隧道域名>} 的源站"
 echo "  填 https://[<账号IP>]:8443（账号 IP 在后台站点 Command 下方有提示），"
 echo "  并打开 HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。"
+echo "  另外加一个每分钟保活定时任务（探针和面板是同一个进程，必须外部唤醒）："
+echo "  Advanced > Scheduled tasks，命令填 curl -s $PROJECT_URL/ >/dev/null"
+echo "  （或用 Cronhub 监控定时 ping 这个域名，二选一即可。）"
 if [ -f "$INSTALL_DIR/backup_key.pub" ] && [ "$MODE" != "upgrade" ] && [ "$BACKUP_ENABLED" = "1" ] && [ "${BACKUP_READY:-0}" != "1" ]; then
     echo ""
     echo "  备份钥匙还没生效，把下面整行加到 https://github.com/yfzoyz/test/settings/keys/new"
@@ -516,9 +446,6 @@ if [ "$SITE_DONE" != "1" ]; then
         echo "    curl -s $PROJECT_URL/ >/dev/null"
     fi
     echo "  不想手动改的话，重新运行安装命令，选「自动修改」输入 AlwaysData 邮箱密码即可。也可以带参数一次跑完："
-    echo "    1) 用 AlwaysData 邮箱密码（推荐）:"
     echo "       AD_ADMIN_EMAIL=你的AlwaysData邮箱 AD_ADMIN_PASSWORD=你的密码 bash install.sh"
-    echo "    2) 用 API Key（在 AlwaysData 后台 Profile → Tokens 生成）:"
-    echo "       AD_API_KEY=你的APIKey bash install.sh"
 fi
 echo "=========================================="
