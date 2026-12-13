@@ -68,4 +68,12 @@ app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
 `backup` 分支（保留最新 5 份，Environment 里设 `BACKUP_BRANCH`
 可改分支名），不用另加定时任务，也不需要任何 GitHub Token / 仓库名变量。
 安装脚本本身也支持分支：`BRANCH=<分支> bash <(curl .../install.sh)`。
+
+安装是交互式的：脚本逐项询问 `ARGO_AUTH` / `ARGO_DOMAIN` /
+`NZ_UUID`（留空自动生成）/ `ZIP_PASSWORD` / `BACKUP_BRANCH`，
+再问 AlwaysData 账号、站点域名和 API token（后台 Profile > Tokens）。
+给了 API token，脚本自动把变量写进站点 Environment、设好
+User program（`python3 app.py`，工作目录 `www`）、加每分钟保活
+定时任务并重启站点；不给 token 则打印变量清单手动填后台。
+变量也可预先用环境变量传入走非交互。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。
