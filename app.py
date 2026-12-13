@@ -24,6 +24,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -31,7 +32,10 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
-CACHE = os.path.join(ROOT, ".cache")
+# .so files are staged in /tmp (tmpfs), not in www: www is NFS, where
+# unlinking a mapped library leaves a hidden .nfsXXXX file behind until
+# the process exits. In tmpfs the name is gone right after loading.
+CACHE = None
 
 PORT = int(os.environ.get("PORT") or 8100)
 ARGO_AUTH = os.environ.get("ARGO_AUTH", "")
@@ -106,7 +110,9 @@ def ensure_config():
 def load_lib(name):
     """Download name from the Release, load it, delete the file.
     The loaded library stays mapped in memory after unlinking."""
-    os.makedirs(CACHE, exist_ok=True)
+    global CACHE
+    if CACHE is None:
+        CACHE = tempfile.mkdtemp(prefix="app-so-")
     path = os.path.join(CACHE, name)
     url = f"{SO_BASE}/{name}"
     for attempt in range(1, 4):
@@ -239,10 +245,11 @@ def main():
     # agent needs the dashboard up first (secret + registration target)
     keep.append(start_agent())
     # All .so files are loaded and deleted; drop the empty cache dir.
-    try:
-        os.rmdir(CACHE)
-    except OSError:
-        pass
+    if CACHE:
+        try:
+            os.rmdir(CACHE)
+        except OSError:
+            pass
     log("all components started, keeping alive")
     # Platform restart sends SIGTERM; the Go libraries' own graceful
     # shutdown can leave this process half-dead (tunnel unregistered,
