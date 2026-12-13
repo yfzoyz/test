@@ -49,6 +49,22 @@ jobs:
             https://github.com/nezhahq/nezha.git nezha-src
           cd nezha-src && git rev-parse HEAD
 
+      # Upstream replaces the 5-byte placeholder geoip.db with IPInfo's
+      # country database at release time; without a token the panel still
+      # works, agent country lookup just comes back empty.
+      - name: Fetch GeoIP database (optional)
+        working-directory: nezha-src
+        env:
+          IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
+        run: |
+          if [ -n "$IPINFO_TOKEN" ]; then
+            wget -qO pkg/geoip/geoip.db \
+              "https://ipinfo.io/data/free/country.mmdb?token=$IPINFO_TOKEN"
+            ls -lh pkg/geoip/geoip.db
+          else
+            echo "no IPINFO_TOKEN secret, keeping placeholder geoip.db"
+          fi
+
       - name: Fetch frontend dists
         working-directory: nezha-src
         run: |
