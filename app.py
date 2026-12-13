@@ -12,10 +12,10 @@ Environment variables, no env file:
   NZ_UUID      agent UUID
   PORT         injected by AlwaysData
 
-Daily backup is built in: set GITHUB_TOKEN / GITHUB_REPO_OWNER /
-GITHUB_REPO_NAME / ZIP_PASSWORD in Environment and app.py runs
-backup.sh once a day after 04:00 (Asia/Shanghai), no extra
-scheduled task needed. Optional: DASHBOARD_VERSION, SO_BASE_URL.
+Daily backup is built in: set ZIP_PASSWORD in Environment (and add
+backup_key.pub as a write Deploy Key on yfzoyz/test) and app.py runs
+backup.sh once a day after 04:00 (Asia/Shanghai), pushing to the
+backup branch of yfzoyz/test. No extra scheduled task needed. Optional: DASHBOARD_VERSION, SO_BASE_URL.
 
 The three .so files are downloaded from the yfzoyz/test GitHub Release
 on every start, loaded, and deleted right after loading, so no .so
@@ -248,11 +248,12 @@ def backup_thread():
     Asia/Shanghai, once per day, run backup.sh if the backup
     Environment variables are set. Marker file prevents repeats
     across restarts."""
-    need = ("GITHUB_TOKEN", "GITHUB_REPO_OWNER", "GITHUB_REPO_NAME",
-            "ZIP_PASSWORD")
-    if not all(os.environ.get(k) for k in need):
-        log("daily backup: backup Environment variables not set, "
+    if not os.environ.get("ZIP_PASSWORD"):
+        log("daily backup: ZIP_PASSWORD not set in Environment, "
             "backup will NOT run")
+        return
+    if not os.path.exists("backup_key"):
+        log("daily backup: backup_key missing, backup will NOT run")
         return
     tz = datetime.timezone(datetime.timedelta(hours=8))
     while True:

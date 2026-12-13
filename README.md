@@ -61,7 +61,10 @@ HTTP2 Origin + No TLS Verify（localhost 源站不行）；
 
 文件：`install.sh` 一键安装；`app.py` 单进程启动器；
 `backup.sh` / `restore.sh` 数据备份恢复。每日备份是内置的：
-Environment 里填 `GITHUB_TOKEN` / `GITHUB_REPO_OWNER` /
-`GITHUB_REPO_NAME` / `ZIP_PASSWORD`，app.py 每天 04:00（北京时间）
-后自动跑一次 backup.sh，不用另加定时任务。
+install.sh 生成 `backup_key` 密钥对，把公钥加到
+[本仓库 Deploy keys](https://github.com/yfzoyz/test/settings/keys)
+并勾选 Allow write access，Environment 里填 `ZIP_PASSWORD`，
+app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
+`backup` 分支（保留最新 5 份），不用另加定时任务，
+也不需要任何 GitHub Token / 仓库名变量。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。

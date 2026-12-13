@@ -22,6 +22,13 @@ for f in app.py backup.sh restore.sh; do
 done
 chmod +x backup.sh restore.sh
 
+# 每日备份的 Deploy Key（推 yfzoyz/test 的 backup 分支）
+if [ ! -f backup_key ]; then
+    ssh-keygen -t ed25519 -f backup_key -N "" -C "alwaysdata-backup" >/dev/null
+    chmod 600 backup_key
+    echo "[install] 已生成备份密钥 backup_key"
+fi
+
 # 清掉旧版本残留（如果有）
 rm -rf .cache
 rm -f ./*.so
@@ -38,8 +45,8 @@ cat <<'EOF'
    - ARGO_AUTH    Cloudflare Tunnel 的 token
    - ARGO_DOMAIN  隧道主机名（agent 连接用，如 nz.example.com）
    - NZ_UUID      agent 的 UUID
-   - GITHUB_TOKEN / GITHUB_REPO_OWNER / GITHUB_REPO_NAME / ZIP_PASSWORD
-     每日备份变量（必填，app.py 内置每天 04:00 后自动备份，不用另加任务）
+   - ZIP_PASSWORD  每日备份的 zip 密码（必填，app.py 内置每天
+     04:00 后自动备份到 yfzoyz/test 的 backup 分支，不用另加任务）
 3. Cloudflare Tunnel 主机名源站填 https://[<账号IP>]:8443
    （账号 IP 在站点 Command 下方有提示），并打开
    HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。
@@ -52,4 +59,11 @@ cat <<'EOF'
    加载后自动删除，www 里只留 app.py 和数据文件。
 6. 打开站点域名，默认 admin/admin，第一件事改密码。
 EOF
+echo
+echo "[install] 每日备份 Deploy Key：把下面这行公钥添加到"
+echo "  https://github.com/yfzoyz/test/settings/keys/new"
+echo "  Title 随便填，务必勾选 Allow write access："
+echo
+cat "$INSTALL_DIR/backup_key.pub"
+echo
 ls -la "$INSTALL_DIR"
