@@ -12,13 +12,17 @@ Environment variables, no env file:
   NZ_UUID      agent UUID
   PORT         injected by AlwaysData
 
-Optional: DASHBOARD_VERSION (default v2.2.10), SO_BASE_URL.
+Daily backup is built in: set GITHUB_TOKEN / GITHUB_REPO_OWNER /
+GITHUB_REPO_NAME / ZIP_PASSWORD in Environment and app.py runs
+backup.sh once a day after 04:00 (Asia/Shanghai), no extra
+scheduled task needed. Optional: DASHBOARD_VERSION, SO_BASE_URL.
 
 The three .so files are downloaded from the yfzoyz/test GitHub Release
 on every start, loaded, and deleted right after loading, so no .so
 stays on disk. A restart simply downloads them again.
 """
 import ctypes
+import datetime
 import json
 import os
 import re
@@ -239,6 +243,45 @@ def start_agent():
     return lib
 
 
+def backup_thread():
+    """Daily backup, built in so it cannot be forgotten: after 04:00
+    Asia/Shanghai, once per day, run backup.sh if the backup
+    Environment variables are set. Marker file prevents repeats
+    across restarts."""
+    need = ("GITHUB_TOKEN", "GITHUB_REPO_OWNER", "GITHUB_REPO_NAME",
+            "ZIP_PASSWORD")
+    if not all(os.environ.get(k) for k in need):
+        log("daily backup: backup Environment variables not set, "
+            "backup will NOT run")
+        return
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    while True:
+        now = datetime.datetime.now(tz)
+        today = now.strftime("%Y-%m-%d")
+        marker = os.path.join("logs", ".last-backup")
+        done = ""
+        try:
+            done = open(marker, encoding="utf-8").read().strip()
+        except OSError:
+            pass
+        if now.hour >= 4 and done != today:
+            try:
+                with open(marker, "w", encoding="utf-8") as f:
+                    f.write(today)
+            except OSError:
+                pass
+            log("daily backup: running backup.sh")
+            try:
+                with open(os.path.join("logs", "backup.log"), "ab") as lf:
+                    rc = subprocess.run(["bash", "backup.sh"], stdout=lf,
+                                        stderr=subprocess.STDOUT,
+                                        timeout=1800).returncode
+                log(f"daily backup: backup.sh exit {rc}")
+            except Exception as e:
+                log(f"daily backup: failed to run backup.sh: {e}")
+        time.sleep(60)
+
+
 def main():
     ensure_config()
     keep = [start_dashboard(), start_cloudflared()]
@@ -251,6 +294,8 @@ def main():
         except OSError:
             pass
     log("all components started, keeping alive")
+    threading.Thread(target=backup_thread, daemon=True,
+                     name="daily-backup").start()
     # Platform restart sends SIGTERM; the Go libraries' own graceful
     # shutdown can leave this process half-dead (tunnel unregistered,
     # HTTP still serving, no new process started). Exit outright so

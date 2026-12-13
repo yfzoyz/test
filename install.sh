@@ -38,7 +38,8 @@ cat <<'EOF'
    - ARGO_AUTH    Cloudflare Tunnel 的 token
    - ARGO_DOMAIN  隧道主机名（agent 连接用，如 nz.example.com）
    - NZ_UUID      agent 的 UUID
-   （可选备份变量：GITHUB_TOKEN / GITHUB_REPO_OWNER / GITHUB_REPO_NAME / ZIP_PASSWORD）
+   - GITHUB_TOKEN / GITHUB_REPO_OWNER / GITHUB_REPO_NAME / ZIP_PASSWORD
+     每日备份变量（必填，app.py 内置每天 04:00 后自动备份，不用另加任务）
 3. Cloudflare Tunnel 主机名源站填 https://[<账号IP>]:8443
    （账号 IP 在站点 Command 下方有提示），并打开
    HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。
@@ -47,8 +48,6 @@ cat <<'EOF'
    （探针和面板是同一个进程，进程被平台闲置停掉时探针也一起死，
    拉不起来自己，必须靠外部访问站点域名唤醒。也可以用 Cronhub
    监控定时 ping 这个域名，二选一即可。）
-   要每日备份再加一个每天的任务：bash /home/<账号>/www/backup.sh
-   并在该任务 Environment 里加备份变量。
 5. 回到 Sites 点 Restart。首次启动会下载三个 .so（约 130MB），
    加载后自动删除，www 里只留 app.py 和数据文件。
 6. 打开站点域名，默认 admin/admin，第一件事改密码。

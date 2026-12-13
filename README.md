@@ -60,6 +60,8 @@ HTTP2 Origin + No TLS Verify（localhost 源站不行）；
 默认 `admin/admin`，第一件事改密码。
 
 文件：`install.sh` 一键安装；`app.py` 单进程启动器；
-`backup.sh` / `restore.sh` 数据备份恢复（备份变量同样走 Environment，
-每日备份用定时任务跑 `bash ~/www/backup.sh`）。
+`backup.sh` / `restore.sh` 数据备份恢复。每日备份是内置的：
+Environment 里填 `GITHUB_TOKEN` / `GITHUB_REPO_OWNER` /
+`GITHUB_REPO_NAME` / `ZIP_PASSWORD`，app.py 每天 04:00（北京时间）
+后自动跑一次 backup.sh，不用另加定时任务。
 运行后 www 里只保留这些脚本、`data/`、`config.yml`、`cert.pem`/`key.pem`。
