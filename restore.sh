@@ -1,10 +1,11 @@
 #!/bin/bash
-# 恢复最新备份：用 Deploy Key 从 yfzoyz/test 的 backup 分支拉取。
+# 恢复最新备份：用 Deploy Key 从备份仓库的 backup 分支拉取。
 # 用法：ZIP_PASSWORD=<密码> bash restore.sh [指定文件名]
 set -eu
 cd "$(dirname "$0")"
 WORK_DIR="$(pwd)"
-REPO_SSH="git@github.com:yfzoyz/test.git"
+[ -n "${BACKUP_REPO:-}" ] || { echo "缺少 BACKUP_REPO（格式 用户名/仓库名）"; exit 1; }
+REPO_SSH="git@github.com:${BACKUP_REPO}.git"
 BRANCH="${BACKUP_BRANCH:-backup}"
 
 ts() { TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S'; }

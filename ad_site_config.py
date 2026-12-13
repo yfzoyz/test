@@ -27,6 +27,7 @@ class FormParser(HTMLParser):
         self._form = None
         self._select = None
         self._option = None
+        self._textarea = None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -34,19 +35,32 @@ class FormParser(HTMLParser):
             self._form = {"action": a.get("action", ""), "method": a.get("method", "get").lower(), "fields": {}}
             self.forms.append(self._form)
         elif self._form is not None and tag == "input" and a.get("name"):
-            if a.get("type", "text").lower() not in ("submit", "button", "file"):
+            itype = a.get("type", "text").lower()
+            if itype == "radio":
+                self._form.setdefault("radios", {}).setdefault(a["name"], []).append(a.get("value", ""))
+                if "checked" in a:
+                    self._form["fields"][a["name"]] = a.get("value", "")
+            elif itype == "checkbox":
+                if "checked" in a:
+                    self._form["fields"][a["name"]] = a.get("value", "on")
+            elif itype not in ("submit", "button", "file"):
                 self._form["fields"][a["name"]] = a.get("value", "")
         elif self._form is not None and tag == "textarea" and a.get("name"):
             self._form["fields"][a["name"]] = ""
+            self._textarea = a["name"]
         elif self._form is not None and tag == "select" and a.get("name"):
             self._select = {"name": a["name"], "options": []}
             self._form["fields"][a["name"]] = ""
+        elif tag == "textarea":
+            self._textarea = None
         elif self._select is not None and tag == "option":
             self._option = {"value": a.get("value", ""), "text": "", "selected": "selected" in a}
 
     def handle_data(self, data):
         if self._option is not None:
             self._option["text"] += data
+        elif getattr(self, "_textarea", None) and self._form is not None:
+            self._form["fields"][self._textarea] += data
 
     def handle_endtag(self, tag):
         if tag == "option" and self._select is not None and self._option is not None:
@@ -75,6 +89,8 @@ def main():
     ap.add_argument("--command", required=True)
     ap.add_argument("--working-directory", required=True)
     ap.add_argument("--dry-run", action="store_true", help="只登录并打印表单字段名与将提交的值，不真正提交")
+    ap.add_argument("--keepalive-url", default="",
+                    help="顺带在 Scheduled tasks 里加每分钟访问该 URL 的保活任务（已存在则跳过）")
     args = ap.parse_args()
 
     email = os.environ.get("AD_ADMIN_EMAIL", "")
@@ -140,6 +156,12 @@ def main():
     # 编辑表单
     edit_url = f"{BASE}/site/{site_id}/"
     _, html = fetch(edit_url)
+    # 账号 IP 显示在 Command 字段帮助文字里（fd00::...），提取出来
+    # 供安装脚本打印 Cloudflare Tunnel 源站地址
+    m = re.search(r"fd00::[0-9a-fA-F:]+", html)
+    if m:
+        print(f"[OK] 账号 IP: {m.group(0)}")
+        print(f"ACCOUNT_IP={m.group(0)}")
     forms = parse_forms(html)
     form = next((f for f in forms if "type" in f["fields"] and "csrfmiddlewaretoken" in f["fields"]), None)
     if form is None:
@@ -159,8 +181,12 @@ def main():
     # 但提交时必须带上（实测 2026-12-06：缺 command 时 Type 切换不生效）。
     fields.setdefault("command", "")
     fields.setdefault("working_directory", "")
-    fields.setdefault("environment", "")
     site_env = os.environ.get("SITE_ENVIRONMENT", "")
+    if site_env:
+        fields.setdefault("environment", "")
+    else:
+        # 没给新 Environment 就不提交这个字段，避免清空现有变量
+        fields.pop("environment", None)
     for k in list(fields):
         lk = k.lower()
         if lk == "type":
@@ -206,6 +232,67 @@ def main():
         print("[OK] 已请求重启（Restart）")
     except Exception as e:
         print(f"[WARN] 重启请求失败（{e}），请在后台手动点 Restart（重启）", file=sys.stderr)
+    # 保活定时任务：每分钟访问站点域名唤醒进程（已存在则跳过）
+    if args.keepalive_url:
+        try:
+            _, html = fetch(BASE + "/job/")
+            if args.keepalive_url in html:
+                print("[OK] 保活定时任务已存在，跳过")
+            else:
+                _, html = fetch(BASE + "/job/add/")
+                forms = parse_forms(html)
+                form = next((f for f in forms
+                             if "csrfmiddlewaretoken" in f["fields"]), None)
+                if form is None:
+                    print("[WARN] 未找到定时任务表单，保活任务未添加", file=sys.stderr)
+                else:
+                    fields = dict(form["fields"])
+                    selects = form.get("selects", {})
+                    for k in list(fields):
+                        lk = k.lower()
+                        if lk == "type":
+                            for opt in selects.get(k, []):
+                                if "url" in opt["text"].lower() or "url" in opt["value"].lower():
+                                    fields[k] = opt["value"]
+                                    break
+                        elif lk in ("argument", "value", "command", "url", "urls"):
+                            fields[k] = args.keepalive_url
+                        elif lk == "date_type":
+                            for v in form.get("radios", {}).get(k, []):
+                                if "freq" in v.lower():
+                                    fields[k] = v
+                                    break
+                        elif lk == "frequency":
+                            fields[k] = "1"
+                        elif lk == "frequency_period":
+                            for opt in selects.get(k, []):
+                                if "minute" in opt["text"].lower() or "minute" in opt["value"].lower():
+                                    fields[k] = opt["value"]
+                                    break
+                        elif lk == "annotation":
+                            fields[k] = "keepalive"
+                    # Value 是 textarea 且字段名不在上面名单里时，填第一个空 textarea
+                    if args.keepalive_url not in fields.values():
+                        for k, v in fields.items():
+                            if v == "" and k not in ("annotation", "daily_time",
+                                                     "crontab_syntax", "notify_emails",
+                                                     "working_directory", "environment"):
+                                fields[k] = args.keepalive_url
+                                break
+                    action = urllib.parse.urljoin(BASE + "/job/add/",
+                                                  form["action"] or "/job/add/")
+                    opener.addheaders = [("User-Agent", "Mozilla/5.0 (panel-install)"),
+                                         ("Referer", BASE + "/job/add/"),
+                                         ("Origin", BASE)]
+                    fetch(action, urllib.parse.urlencode(fields).encode())
+                    _, html = fetch(BASE + "/job/")
+                    if args.keepalive_url in html:
+                        print(f"[OK] 保活定时任务已添加（每分钟访问 {args.keepalive_url}）")
+                    else:
+                        print("[WARN] 保活定时任务提交后未在列表里看到，请人工复核",
+                              file=sys.stderr)
+        except Exception as e:
+            print(f"[WARN] 保活定时任务添加失败（{e}）", file=sys.stderr)
     return 0
 
 

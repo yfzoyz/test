@@ -62,7 +62,7 @@ HTTP2 Origin + No TLS Verify（localhost 源站不行）；
 文件：`install.sh` 一键安装；`app.py` 单进程启动器；
 `backup.sh` / `restore.sh` 数据备份恢复。每日备份是内置的：
 install.sh 生成 `backup_key` 密钥对，把公钥加到
-[本仓库 Deploy keys](https://github.com/yfzoyz/test/settings/keys)
+备份仓库的 Deploy keys
 并勾选 Allow write access，Environment 里填 `ZIP_PASSWORD`，
 app.py 每天 04:00（北京时间）后自动加密打包推到本仓库
 `backup` 分支（保留最新 5 份，Environment 里设 `BACKUP_BRANCH`

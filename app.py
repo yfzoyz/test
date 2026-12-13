@@ -12,10 +12,10 @@ Environment variables, no env file:
   NZ_UUID      agent UUID
   PORT         injected by AlwaysData
 
-Daily backup is built in: set ZIP_PASSWORD in Environment (and add
-backup_key.pub as a write Deploy Key on yfzoyz/test) and app.py runs
-backup.sh once a day after 04:00 (Asia/Shanghai), pushing to the
-backup branch of yfzoyz/test. No extra scheduled task needed. Optional: DASHBOARD_VERSION, SO_BASE_URL.
+Daily backup is built in: set ZIP_PASSWORD and BACKUP_REPO
+(owner/repo, no default) in Environment, add backup_key.pub as a
+write Deploy Key on that repo, and app.py runs backup.sh once a day
+after 04:00 (Asia/Shanghai), pushing to its backup branch. Optional: DASHBOARD_VERSION, SO_BASE_URL.
 
 The three .so files are downloaded from the yfzoyz/test GitHub Release
 on every start, loaded, and deleted right after loading, so no .so
@@ -69,10 +69,11 @@ def ensure_config():
     os.makedirs("logs", exist_ok=True)
     cfg_path = os.path.join("data", "config.yaml")
     if not os.path.exists(cfg_path):
-        with open(cfg_path, "w", encoding="utf-8") as f:
-            f.write(f"listen_port: {PORT}\nlanguage: zh_CN\n")
-        return
-    text = open(cfg_path, encoding="utf-8").read()
+        # Fresh install: still fall through so tls/install_host/https
+        # get written on the very first boot, not only after a restart.
+        text = f"listen_port: {PORT}\nlanguage: zh_CN\n"
+    else:
+        text = open(cfg_path, encoding="utf-8").read()
     if re.search(r"^listen_port:", text, re.M):
         text = re.sub(r"^listen_port:.*$", f"listen_port: {PORT}", text, flags=re.M)
     else:

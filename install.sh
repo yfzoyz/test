@@ -10,13 +10,12 @@ set -euo pipefail
 #   bash <(curl -fsSL https://raw.githubusercontent.com/yfzoyz/test/main/install.sh)
 #   # 交互终端里会先出菜单：1 全新安装 2 备份还原安装
 #   # 3 从备份还原（不重装）4 升级 5 卸载；全新安装不还原旧备份
-#   # 之后逐项询问所有变量，改站点那步可选自动（API Key 或后台
-#   # 邮箱密码）或手动，备份钥匙没加好会停下来等你加完回车重试。
+#   # 之后逐项询问所有变量，改站点自动完成（输入后台邮箱密码），
+#   # 备份钥匙没加好会停下来等你加完回车重试。
 #
 # 免交互用法（变量预先给齐就不提问）：
 #   ARGO_AUTH=xxx ARGO_DOMAIN=nz.example.com ZIP_PASSWORD=xxx \
 #   AD_ADMIN_EMAIL=you@example.com AD_ADMIN_PASSWORD=xxx bash install.sh
-#   # 不给后台账号密码则打印手动改站点步骤。
 #   # 注：AlwaysData 没有 SSH 改站点的命令，自动改站点只能用后台
 #   #     邮箱密码走网页表单。
 #
@@ -40,7 +39,8 @@ AD_ACCOUNT="${AD_ACCOUNT:-$ACCOUNT_USER}"
 AD_SITE="${AD_SITE:-$AD_ACCOUNT.alwaysdata.net}"
 BACKUP_BRANCH_SET="${BACKUP_BRANCH:+1}"
 BACKUP_BRANCH="${BACKUP_BRANCH:-backup}"
-BACKUP_REPO_SSH="git@github.com:yfzoyz/test.git"
+BACKUP_REPO="${BACKUP_REPO:-}"
+BACKUP_REPO_SSH=""
 MODE="${INSTALL_MODE:-}"
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; RED='\033[0;31m'; NC='\033[0m'
@@ -84,7 +84,7 @@ ensure_backup_key() {
     fi
     echo ""
     log_warn "还连不上备份仓库，多半是这台机的钥匙还没加到仓库（每个账号都要加一次自己这把，旧的不通用）"
-    echo "  请打开 https://github.com/yfzoyz/test/settings/keys/new"
+    echo "  请打开 https://github.com/$BACKUP_REPO/settings/keys/new"
     echo "  Title 随便填，把下面整行粘贴进去，勾上 Allow write access（允许写入），点 Add key："
     echo "  ------------------------------------------------------------------"
     cat "$INSTALL_DIR/backup_key.pub"
@@ -97,7 +97,7 @@ ensure_backup_key() {
             log_ok "备份钥匙已生效，能连上备份仓库了"
             return 0
         fi
-        echo "  还是连不上，检查一下：钥匙是不是加到了 yfzoyz/test、Allow write access 勾了没有"
+        echo "  还是连不上，检查一下：钥匙是不是加到了 $BACKUP_REPO、Allow write access 勾了没有"
     done
 }
 
@@ -118,6 +118,26 @@ ask_backup_branch() {
     return 0
 }
 
+ask_backup_repo() {
+    # 备份仓库：环境变量 BACKUP_REPO 已给就不问；交互时现场填，无默认
+    if [ -z "$BACKUP_REPO" ]; then
+        if [ ! -t 0 ]; then
+            log_err "开启备份需要 BACKUP_REPO（格式 用户名/仓库名），请用环境变量指定"
+            exit 1
+        fi
+        echo "备份仓库就是一个你自己的 GitHub 仓库，备份文件会存到那里。还没有的话，先去 github.com 新建一个（建议选 Private 私有）。"
+        while [ -z "$BACKUP_REPO" ]; do
+            read -r -p "请输入备份仓库（格式：GitHub用户名/仓库名，例如 zhangsan/panel-backup）: " BACKUP_REPO || true
+            case "$BACKUP_REPO" in
+                */*) ;;
+                "") echo "  备份仓库不能为空" ;;
+                *) echo "  格式不对，要写成 GitHub用户名/仓库名 这样"; BACKUP_REPO="" ;;
+            esac
+        done
+    fi
+    BACKUP_REPO_SSH="git@github.com:${BACKUP_REPO}.git"
+}
+
 ask_zip_password() {
     # 备份 zip 密码：环境变量已给就不问；交互时输两遍确认
     [ -n "${ZIP_PASSWORD:-}" ] && return 0
@@ -135,6 +155,50 @@ ask_zip_password() {
         echo "  两遍不一样，重新输"
         ZIP_PASSWORD=""
     done
+}
+
+configure_site() {
+    # 改站点只走自动：邮箱密码走后台网页表单，失败就重新问（Ctrl-C 退出）
+    SITE_DONE=0
+    ACCOUNT_IP=""
+    fetch_file ad_site_config.py "$INSTALL_DIR/ad_site_config.py"
+    ACCOUNT_IP=""
+    while [ "$SITE_DONE" != "1" ]; do
+        if [ -z "${AD_ADMIN_EMAIL:-}" ] || [ -z "${AD_ADMIN_PASSWORD:-}" ]; then
+            if [ ! -t 0 ]; then
+                log_err "改站点需要 AlwaysData 邮箱密码，请用 AD_ADMIN_EMAIL / AD_ADMIN_PASSWORD 环境变量指定"
+                exit 1
+            fi
+            echo ""
+            if [ "$MODE" = "upgrade" ]; then
+                echo "升级完成，还需要重启一次站点新版本才生效，脚本代操作。"
+            else
+                echo "接下来脚本自动修改站点配置（类型、命令、Environment 变量）并 Restart。"
+            fi
+            read -r -p "AlwaysData 邮箱: " AD_ADMIN_EMAIL || true
+            read -r -s -p "AlwaysData 密码（不回显）: " AD_ADMIN_PASSWORD || true
+            echo ""
+        fi
+        log_info "正在帮你改站点配置..."
+        SITE_OUT=$(mktemp)
+        if AD_ADMIN_EMAIL="$AD_ADMIN_EMAIL" AD_ADMIN_PASSWORD="$AD_ADMIN_PASSWORD" \
+            SITE_ENVIRONMENT="$SITE_ENV" \
+            python3 "$INSTALL_DIR/ad_site_config.py" \
+                --account "$AD_ACCOUNT" --site-address "$AD_SITE" \
+                --command "python3 app.py" --working-directory "www" \
+                --keepalive-url "https://$AD_SITE/" 2>&1 | tee "$SITE_OUT"; then
+            ACCOUNT_IP=$(grep -oE '^ACCOUNT_IP=.*' "$SITE_OUT" | tail -1 | cut -d= -f2- || true)
+            log_ok "站点配置已改好"
+            SITE_DONE=1
+        else
+            log_warn "自动改站点没成功，检查邮箱密码后重新输入（Ctrl-C 退出）"
+            AD_ADMIN_EMAIL=""; AD_ADMIN_PASSWORD=""
+            if [ ! -t 0 ]; then rm -f "$SITE_OUT"; exit 1; fi
+        fi
+        rm -f "$SITE_OUT"
+    done
+    unset AD_ADMIN_PASSWORD
+
 }
 
 # ---------- 模式选择（交互菜单） ----------
@@ -193,7 +257,7 @@ if [ "$MODE" = "uninstall" ]; then
     log_ok "已删除面板文件（www 里其余文件保留）"
     if [ -f backup_key ] && [ -t 0 ]; then
         read -r -p "同时删除备份用的钥匙（backup_key）？[y/N]: " ANS || true
-        case "$ANS" in y|Y|yes|YES) rm -f backup_key backup_key.pub; log_ok "备份钥匙已删除（记得去 yfzoyz/test 的 Settings → Deploy keys 里删掉对应的那把钥匙）" ;; esac
+        case "$ANS" in y|Y|yes|YES) rm -f backup_key backup_key.pub; log_ok "备份钥匙已删除（记得去备份仓库的 Settings → Deploy keys 里删掉对应的那把钥匙）" ;; esac
     fi
     echo ""
     log_warn "还差最后一步：打开 https://admin.alwaysdata.com/site/ ，把站点类型改回 PHP 并点 Restart（重启），面板才会真正停下来。"
@@ -203,6 +267,7 @@ fi
 
 # ---------- 单独还原：不重装，只把备份数据覆盖到现有安装 ----------
 if [ "$MODE" = "restore_only" ]; then
+    ask_backup_repo
     ask_backup_branch
     ask_zip_password
     rc=0; ensure_backup_key || rc=$?
@@ -215,10 +280,11 @@ if [ "$MODE" = "restore_only" ]; then
     fetch_file restore.sh "$INSTALL_DIR/restore.sh"
     chmod +x "$INSTALL_DIR/restore.sh"
     cd "$INSTALL_DIR"
-    ZIP_PASSWORD="$ZIP_PASSWORD" BACKUP_BRANCH="$BACKUP_BRANCH" bash restore.sh
+    ZIP_PASSWORD="$ZIP_PASSWORD" BACKUP_BRANCH="$BACKUP_BRANCH" BACKUP_REPO="$BACKUP_REPO" bash restore.sh
     echo ""
-    echo "还原完成。还需要重启一次站点，面板才会用上还原后的数据。"
-    echo "手动重启：打开 https://admin.alwaysdata.com/site/ → 找到站点 → 点 Restart（重启）"
+    echo "还原完成，接下来自动重启站点让面板用上还原后的数据。"
+    SITE_ENV=""
+    configure_site
     exit 0
 fi
 
@@ -277,10 +343,11 @@ if [ "$MODE" != "upgrade" ]; then
         BACKUP_ENABLED=0
     elif [ -t 0 ] && [ "$MODE" != "restore" ] && [ -z "${ZIP_PASSWORD:-}" ]; then
         echo ""
-        read -r -p "要不要开启每日自动备份？开启后每天 04:00 自动把面板数据加密备份到 yfzoyz/test 仓库。[Y/n]: " ANS || true
+        read -r -p "要不要开启每日自动备份？开启后每天 04:00 自动把面板数据加密备份到 GitHub 仓库。[Y/n]: " ANS || true
         case "$ANS" in n|N|no|NO) BACKUP_ENABLED=0 ;; esac
     fi
     if [ "$BACKUP_ENABLED" = "1" ]; then
+        ask_backup_repo
         ask_zip_password
         ask_backup_branch
         rc=0; ensure_backup_key || rc=$?
@@ -324,7 +391,7 @@ log_ok "文件已装到 $INSTALL_DIR"
 # 还原安装：把最新备份数据覆盖回来
 if [ "$MODE" = "restore" ]; then
     log_info "正在用 $BACKUP_BRANCH 分支的最新备份还原..."
-    ZIP_PASSWORD="$ZIP_PASSWORD" BACKUP_BRANCH="$BACKUP_BRANCH" bash restore.sh \
+    ZIP_PASSWORD="$ZIP_PASSWORD" BACKUP_BRANCH="$BACKUP_BRANCH" BACKUP_REPO="$BACKUP_REPO" bash restore.sh \
         || { log_err "还原失败，请检查 ZIP_PASSWORD 是否和备份时一致"; exit 1; }
 fi
 
@@ -338,48 +405,13 @@ NZ_UUID=$NZ_UUID"
     if [ "$BACKUP_ENABLED" = "1" ]; then
         SITE_ENV="$SITE_ENV
 ZIP_PASSWORD=$ZIP_PASSWORD
-BACKUP_BRANCH=$BACKUP_BRANCH"
+BACKUP_BRANCH=$BACKUP_BRANCH
+BACKUP_REPO=$BACKUP_REPO"
     fi
 fi
 export SITE_ENV AD_ACCOUNT AD_SITE
 
-if [ "$SITE_DONE" != "1" ] && [ -z "${AD_ADMIN_EMAIL:-}" ] && [ -t 0 ]; then
-    echo ""
-    if [ "$MODE" = "upgrade" ]; then
-        echo "升级完成，还需要重启一次站点新版本才生效。请选择："
-        echo "  1) 自动重启（需要输入 AlwaysData 邮箱密码，脚本代操作）"
-        echo "  2) 手动操作（结束时打印步骤，你自己去后台点 Restart 重启按钮）"
-    else
-        echo "需要修改站点配置（类型、命令、Environment 变量）。"
-        echo "请选择："
-        echo "  1) 自动修改（需要输入 AlwaysData 邮箱密码，脚本代改并 Restart）"
-        echo "  2) 手动操作（结束时打印步骤，你自己去后台改）"
-    fi
-    read -r -p "输入序号 [默认 1]: " SITE_CHOICE || true
-    if [ "${SITE_CHOICE:-1}" = "1" ]; then
-        read -r -p "AlwaysData 邮箱: " AD_ADMIN_EMAIL || true
-        if [ -n "${AD_ADMIN_EMAIL:-}" ]; then
-            read -r -s -p "AlwaysData 密码（不回显）: " AD_ADMIN_PASSWORD || true
-            echo ""
-        fi
-    fi
-fi
-
-if [ "$SITE_DONE" != "1" ] && [ -n "${AD_ADMIN_EMAIL:-}" ] && [ -n "${AD_ADMIN_PASSWORD:-}" ]; then
-    log_info "正在帮你改站点配置..."
-    fetch_file ad_site_config.py "$INSTALL_DIR/ad_site_config.py"
-    if AD_ADMIN_EMAIL="$AD_ADMIN_EMAIL" AD_ADMIN_PASSWORD="$AD_ADMIN_PASSWORD" \
-        SITE_ENVIRONMENT="$SITE_ENV" \
-        python3 "$INSTALL_DIR/ad_site_config.py" \
-            --account "$AD_ACCOUNT" --site-address "$AD_SITE" \
-            --command "python3 app.py" --working-directory "www"; then
-        log_ok "站点配置已改好"
-        SITE_DONE=1
-    else
-        log_warn "自动改站点没成功，见下方手动步骤"
-    fi
-    unset AD_ADMIN_PASSWORD
-fi
+configure_site
 
 # ---------- 健康检查 ----------
 PROJECT_URL="https://$AD_SITE"
@@ -411,41 +443,26 @@ fi
 if [ "$MODE" != "upgrade" ]; then
     echo "  隧道域名: ${ARGO_DOMAIN:-}"
     if [ "$BACKUP_ENABLED" = "1" ]; then
-        echo "  每日备份: 已开启（每天 04:00 后自动备份到 yfzoyz/test 的 $BACKUP_BRANCH 分支）"
+        echo "  每日备份: 已开启（每天 04:00 后自动备份到 $BACKUP_REPO 的 $BACKUP_BRANCH 分支）"
     else
         echo "  每日备份: 没开启。以后想开，重新运行安装命令选开启即可"
     fi
 fi
 echo ""
 echo "  还剩一件脚本替不了的：Cloudflare Tunnel 主机名 ${ARGO_DOMAIN:-<隧道域名>} 的源站"
-echo "  填 https://[<账号IP>]:8443（账号 IP 在后台站点 Command 下方有提示），"
-echo "  并打开 HTTP2 Origin 和 No TLS Verify。localhost 源站不行，不要用。"
-echo "  另外加一个每分钟保活定时任务（探针和面板是同一个进程，必须外部唤醒）："
-echo "  Advanced > Scheduled tasks，命令填 curl -s $PROJECT_URL/ >/dev/null"
-echo "  （或用 Cronhub 监控定时 ping 这个域名，二选一即可。）"
+if [ -n "${ACCOUNT_IP:-}" ]; then
+    echo "  填 https://[$ACCOUNT_IP]:8443，并打开 HTTP2 Origin 和 No TLS Verify。"
+else
+    echo "  填 https://[<账号IP>]:8443（账号 IP 在后台站点 Command 下方有提示），"
+    echo "  并打开 HTTP2 Origin 和 No TLS Verify。"
+fi
+echo "  localhost 源站不行，不要用。"
 if [ -f "$INSTALL_DIR/backup_key.pub" ] && [ "$MODE" != "upgrade" ] && [ "$BACKUP_ENABLED" = "1" ] && [ "${BACKUP_READY:-0}" != "1" ]; then
     echo ""
-    echo "  备份钥匙还没生效，把下面整行加到 https://github.com/yfzoyz/test/settings/keys/new"
+    echo "  备份钥匙还没生效，把下面整行加到 https://github.com/$BACKUP_REPO/settings/keys/new"
     echo "  勾上 Allow write access："
     echo "  ------------------------------------------------------------------"
     cat "$INSTALL_DIR/backup_key.pub"
     echo "  ------------------------------------------------------------------"
-fi
-if [ "$SITE_DONE" != "1" ]; then
-    echo ""
-    if [ "$MODE" = "upgrade" ]; then
-        log_warn "还差最后一步：打开 https://admin.alwaysdata.com/site/ 对站点点 Restart（重启），新版本才会生效。"
-    else
-        log_warn "还差最后一步，自己手动改一下站点："
-        echo "  打开 https://admin.alwaysdata.com/site/ → 找到站点点 Edit（编辑）→"
-        echo "  Type: User program | Command: python3 app.py | Working directory: www"
-        echo "  Environment 里粘贴："
-        echo "$SITE_ENV" | sed 's/^/    /'
-        echo "  → Submit → Restart"
-        echo "  再到 Advanced > Scheduled tasks 加每分钟保活任务，命令："
-        echo "    curl -s $PROJECT_URL/ >/dev/null"
-    fi
-    echo "  不想手动改的话，重新运行安装命令，选「自动修改」输入 AlwaysData 邮箱密码即可。也可以带参数一次跑完："
-    echo "       AD_ADMIN_EMAIL=你的AlwaysData邮箱 AD_ADMIN_PASSWORD=你的密码 bash install.sh"
 fi
 echo "=========================================="

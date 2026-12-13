@@ -1,13 +1,14 @@
 #!/bin/bash
 # 每日备份：data/ + config.yml 加密打包，用 Deploy Key 推到
-# yfzoyz/test 仓库的 backup 分支（保留最新 5 份）。
+# 备份仓库的 backup 分支（保留最新 5 份）。
 # 前置：install.sh 生成的 backup_key.pub 已添加到
-# https://github.com/yfzoyz/test/settings/keys 并勾选 Allow write access。
+# 备份仓库 Settings → Deploy keys 并勾选 Allow write access。
 # 环境变量只需要 ZIP_PASSWORD（站点 Environment）。
 set -eu
 cd "$(dirname "$0")"
 WORK_DIR="$(pwd)"
-REPO_SSH="git@github.com:yfzoyz/test.git"
+[ -n "${BACKUP_REPO:-}" ] || { echo "缺少 BACKUP_REPO（格式 用户名/仓库名）"; exit 1; }
+REPO_SSH="git@github.com:${BACKUP_REPO}.git"
 BRANCH="${BACKUP_BRANCH:-backup}"
 KEEP="${BACKUP_KEEP_COUNT:-5}"
 TRANSFERS_KEEP_DAYS="${TRANSFERS_KEEP_DAYS:-7}"
@@ -79,4 +80,4 @@ EOF
 git add -A
 git commit -q -m "backup: $BACKUP_FILE"
 git push -q origin "$BRANCH"
-log "备份完成并推送到 yfzoyz/test 的 $BRANCH 分支: $BACKUP_FILE"
+log "备份完成并推送到 $BACKUP_REPO 的 $BRANCH 分支: $BACKUP_FILE"
