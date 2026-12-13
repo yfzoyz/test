@@ -17,7 +17,7 @@ cd "$INSTALL_DIR"
 
 for f in app.py backup.sh restore.sh; do
     echo "[install] $f"
-    curl -fsSL -o "$f.tmp" "$RAW/$f"
+    curl -fsSL -o "$f.tmp" "$RAW/$f?t=$(date +%s)"
     mv "$f.tmp" "$f"
 done
 chmod +x backup.sh restore.sh
