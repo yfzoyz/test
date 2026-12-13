@@ -50,9 +50,10 @@ jobs:
           cd nezha-src && git rev-parse HEAD
 
       # Upstream replaces the 5-byte placeholder geoip.db with IPInfo's
-      # country database at release time; without a token the panel still
-      # works, agent country lookup just comes back empty.
-      - name: Fetch GeoIP database (optional)
+      # country database at release time (needs a token). Without one,
+      # fall back to the GeoLite2-Country mirror; dashboard-so/geoip.go
+      # understands both schemas, so agent country display works either way.
+      - name: Fetch GeoIP database
         working-directory: nezha-src
         env:
           IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
@@ -60,10 +61,12 @@ jobs:
           if [ -n "$IPINFO_TOKEN" ]; then
             wget -qO pkg/geoip/geoip.db \
               "https://ipinfo.io/data/free/country.mmdb?token=$IPINFO_TOKEN"
-            ls -lh pkg/geoip/geoip.db
           else
-            echo "no IPINFO_TOKEN secret, keeping placeholder geoip.db"
+            wget -qO pkg/geoip/geoip.db \
+              "https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-Country.mmdb"
           fi
+          ls -lh pkg/geoip/geoip.db
+          test "$(stat -c%s pkg/geoip/geoip.db)" -gt 1000000
 
       - name: Fetch frontend dists
         working-directory: nezha-src
@@ -88,6 +91,12 @@ jobs:
         run: |
           python3 dashboard-so/patch_main.py nezha-src/cmd/dashboard/main.go
           cp dashboard-so/so_export.go nezha-src/cmd/dashboard/so_export.go
+          cp dashboard-so/geoip.go nezha-src/pkg/geoip/geoip.go
+          cp dashboard-so/geoip_check_test.go nezha-src/pkg/geoip/geoip_check_test.go
+
+      - name: Verify GeoIP lookup
+        working-directory: nezha-src
+        run: go test ./pkg/geoip/ -run TestLookupCountry -v
 
       # gozstd ships a non-PIC prebuilt libzstd.a; linking it into a shared
       # object fails (relocation against stderr, recompile with -fPIC).
