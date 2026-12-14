@@ -267,12 +267,8 @@ def backup_thread():
         except OSError:
             pass
         if now.hour >= 4 and done != today:
-            try:
-                with open(marker, "w", encoding="utf-8") as f:
-                    f.write(today)
-            except OSError:
-                pass
             log("daily backup: running backup.sh")
+            rc = -1
             try:
                 with open(os.path.join("logs", "backup.log"), "ab") as lf:
                     rc = subprocess.run(["bash", "backup.sh"], stdout=lf,
@@ -281,6 +277,17 @@ def backup_thread():
                 log(f"daily backup: backup.sh exit {rc}")
             except Exception as e:
                 log(f"daily backup: failed to run backup.sh: {e}")
+            if rc == 0:
+                # Marker only on success: a failed day (e.g. missing
+                # BACKUP_REPO) must retry, not be burned for the day.
+                try:
+                    with open(marker, "w", encoding="utf-8") as f:
+                        f.write(today)
+                except OSError:
+                    pass
+            else:
+                log("daily backup: will retry in 1 hour")
+                time.sleep(3600)
         time.sleep(60)
 
 
