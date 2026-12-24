@@ -160,14 +160,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            cc: x86_64-linux-gnu-gcc
+          - arch: arm64
+            cc: aarch64-linux-gnu-gcc
     steps:
       - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip curl zip
+          sudo apt-get install -y unzip curl zip gcc-aarch64-linux-gnu
           if ! command -v yq >/dev/null; then
             sudo wget -q https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/bin/yq
             sudo chmod +x /usr/bin/yq
@@ -224,19 +228,45 @@ jobs:
         working-directory: nezha-src
         run: go test ./pkg/geoip/ -run TestLookupCountry -v
 
+      # go-sqlite3 requires cgo: CGO_ENABLED=0 builds a stub that exits at
+      # startup ("Binary was compiled with 'CGO_ENABLED=0'"). Match upstream
+      # goreleaser: CGO on, static external link.
       - name: Build dashboard-linux-${{ matrix.arch }}
         working-directory: nezha-src
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: "1"
           GOOS: linux
           GOARCH: ${{ matrix.arch }}
+          CC: ${{ matrix.cc }}
         run: |
           go build -trimpath -buildvcs=false -tags go_json \
-            -ldflags "-s -w -X github.com/nezhahq/nezha/service/singleton.Version=${{ inputs.version }}" \
+            -ldflags "-s -w -X github.com/nezhahq/nezha/service/singleton.Version=${{ inputs.version }} -extldflags '-static -fpic'" \
             -o "../dashboard-linux-${{ matrix.arch }}" ./cmd/dashboard
           cd ..
           ls -lh "dashboard-linux-${{ matrix.arch }}"
           file "dashboard-linux-${{ matrix.arch }}"
+
+      # Actually boot it (amd64): sqlite stub / bad build exits immediately.
+      - name: Smoke test binary (amd64 only)
+        if: matrix.arch == 'amd64'
+        run: |
+          mkdir -p /tmp/dash-smoke/data
+          cp dashboard-linux-amd64 /tmp/dash-smoke/
+          cd /tmp/dash-smoke
+          ./dashboard-linux-amd64 >run.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8008/api/v1/profile | grep -q 200; then ok=1; break; fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 2
+          done
+          cat run.log
+          kill $pid 2>/dev/null || true
+          test "$ok" = "1"
+
+      - name: Package dashboard-linux-${{ matrix.arch }}.zip
+        run: |
           zip -9 "dashboard-linux-${{ matrix.arch }}.zip" "dashboard-linux-${{ matrix.arch }}"
           sha256sum "dashboard-linux-${{ matrix.arch }}.zip" \
             > "dashboard-linux-${{ matrix.arch }}.zip.sha256"
