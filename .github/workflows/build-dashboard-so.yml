@@ -151,6 +151,105 @@ jobs:
           name: dashboard-${{ matrix.arch }}-so
           path: dashboard-${{ matrix.arch }}.so
 
+  # Plain dashboard binary (same upstream tag, GeoIP database refreshed
+  # from IPInfo at build time). Asset naming matches the official release
+  # so consumers can switch download URLs without other changes.
+  build-binary:
+    name: dashboard-linux-${{ matrix.arch }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip curl zip
+          if ! command -v yq >/dev/null; then
+            sudo wget -q https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/bin/yq
+            sudo chmod +x /usr/bin/yq
+          fi
+
+      - name: Clone upstream dashboard ${{ inputs.version }}
+        run: |
+          git clone --depth 1 --branch "${{ inputs.version }}" \
+            https://github.com/nezhahq/nezha.git nezha-src
+          cd nezha-src && git rev-parse HEAD
+
+      - name: Fetch GeoIP database
+        working-directory: nezha-src
+        env:
+          IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
+        run: |
+          if [ -n "$IPINFO_TOKEN" ]; then
+            wget -qO pkg/geoip/geoip.db \
+              "https://ipinfo.io/data/free/country.mmdb?token=$IPINFO_TOKEN"
+          else
+            wget -qO pkg/geoip/geoip.db \
+              "https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-Country.mmdb"
+          fi
+          ls -lh pkg/geoip/geoip.db
+          test "$(stat -c%s pkg/geoip/geoip.db)" -gt 1000000
+
+      - name: Fetch frontend dists
+        working-directory: nezha-src
+        run: |
+          chmod +x ./script/fetch-frontends.sh
+          ./script/fetch-frontends.sh
+          ls cmd/dashboard/
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: nezha-src/go.mod
+
+      - name: Generate swagger docs
+        working-directory: nezha-src
+        run: |
+          go install github.com/swaggo/swag/cmd/swag@latest
+          "$(go env GOPATH)/bin/swag" init --pd -d cmd/dashboard -g main.go -o cmd/dashboard/docs
+          go mod tidy
+
+      # Dual-schema GeoIP lookup (IPInfo flat + GeoLite2 nested), same as
+      # the .so build. No main.go patching: this is the stock binary.
+      - name: Add dual-schema GeoIP lookup
+        run: |
+          cp dashboard-so/geoip.go nezha-src/pkg/geoip/geoip.go
+          cp dashboard-so/geoip_check_test.go nezha-src/pkg/geoip/geoip_check_test.go
+
+      - name: Verify GeoIP lookup
+        working-directory: nezha-src
+        run: go test ./pkg/geoip/ -run TestLookupCountry -v
+
+      - name: Build dashboard-linux-${{ matrix.arch }}
+        working-directory: nezha-src
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          go build -trimpath -buildvcs=false -tags go_json \
+            -ldflags "-s -w -X github.com/nezhahq/nezha/service/singleton.Version=${{ inputs.version }}" \
+            -o "../dashboard-linux-${{ matrix.arch }}" ./cmd/dashboard
+          cd ..
+          ls -lh "dashboard-linux-${{ matrix.arch }}"
+          file "dashboard-linux-${{ matrix.arch }}"
+          zip -9 "dashboard-linux-${{ matrix.arch }}.zip" "dashboard-linux-${{ matrix.arch }}"
+          sha256sum "dashboard-linux-${{ matrix.arch }}.zip" \
+            > "dashboard-linux-${{ matrix.arch }}.zip.sha256"
+          cat "dashboard-linux-${{ matrix.arch }}.zip.sha256"
+          unzip -l "dashboard-linux-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-linux-${{ matrix.arch }}
+          path: |
+            dashboard-linux-${{ matrix.arch }}.zip
+            dashboard-linux-${{ matrix.arch }}.zip.sha256
+
   release:
     name: Publish release
     if: inputs.release
@@ -160,6 +259,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: assets
+          pattern: dashboard-*-so
           merge-multiple: true
 
       - name: Create or update release
@@ -181,4 +281,31 @@ jobs:
               --notes "Nezha dashboard ${{ inputs.version }} built as a c-shared library. Load with ctypes.CDLL and call StartNezhaDashboard(json_payload). Upstream: https://github.com/nezhahq/nezha (Apache-2.0)."
           fi
           gh release upload "$TAG" assets/*.so --clobber
+          gh release view "$TAG"
+
+  release-binary:
+    name: Publish binary release
+    if: inputs.release
+    needs: build-binary
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: dashboard-linux-*
+          merge-multiple: true
+
+      - name: Create or update binary release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: dashboard-${{ inputs.version }}
+        run: |
+          ls -lh assets/
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Nezha dashboard ${{ inputs.version }} (binary, fresh GeoIP)" \
+              --notes "Nezha dashboard ${{ inputs.version }} built from upstream source with the GeoIP country database refreshed from IPInfo at build time. Asset naming matches the official release. Upstream: https://github.com/nezhahq/nezha (Apache-2.0)."
+          fi
+          gh release upload "$TAG" assets/dashboard-linux-*.zip assets/dashboard-linux-*.zip.sha256 --clobber
           gh release view "$TAG"
